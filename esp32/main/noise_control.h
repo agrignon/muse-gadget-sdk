@@ -101,6 +101,8 @@ void noise_ctrl_send_command_result(
 // copy holds the full history but leaves out the SSID, like the rest of the
 // report's explicit fields; device.health holds only the recent events.
 cJSON *noise_ctrl_device_health_json(bool for_bug_report);
+// Immutable node ID after successful link.register, NULL before registration.
+const char *noise_ctrl_registered_device_id(void);
 
 // ---- Extra daemon requests on this session (CONFIG_HOMEHUB_DAEMON_REQUESTS) ----
 //

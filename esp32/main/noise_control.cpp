@@ -210,10 +210,11 @@ static std::atomic<bool> s_power_save{false};
 // registered on this same Noise connection (see ingress-rev-proxy
 // link_tunnel_authorized_by_daemon). Opening earlier races the registration and
 // draws a 403 that would otherwise wait out the tunnel reopen interval (~5s+).
-// Session-task-owned: written before the event loop, read/reset within it.
+// Registration request bookkeeping is session-task-owned. The atomic success
+// flag is also read by the Triggr probe sender.
 static char s_register_req_id[40] = {0};
 static bool s_register_acked = false;
-static bool s_heartbeat_registered = false;
+static std::atomic<bool> s_heartbeat_registered{false};
 static TaskHandle_t s_task = nullptr;
 
 #define NOISE_CTRL_STACK 12288
@@ -1170,6 +1171,13 @@ static void req_end_all(void) {
 
 static bool req_open(esp_tls_t *tls, ClientSession &session, req_op &op,
                      uint8_t *svc_scratch, uint8_t *env_scratch, uint8_t *ws_buf) {
+#if CONFIG_TRIGGR_SIDE_CHAT_PROBE
+    // Recheck on the owning task: registration may have changed since enqueue.
+    if (!s_heartbeat_registered) {
+        req_drop(op);
+        return true;
+    }
+#endif
     req_stream *slot = req_find(0);
     if (!slot) {
         ESP_LOGW(TAG, "request %lld: no free stream", (long long)op.id);
@@ -2705,6 +2713,7 @@ static session_result_t run_session(stack_monitor_t *stack) {
     }
 
     s_connected = false;
+    s_heartbeat_registered = false;
     req_end_all();
     noise_tunnel_on_session_down();
     ESP_LOGI(TAG, "session ending (rx idle %llus at teardown)",
@@ -2867,6 +2876,11 @@ extern "C" void noise_ctrl_disconnect(void) {
         }
     }
     xSemaphoreGive(s_connect_mutex);
+}
+
+extern "C" const char *noise_ctrl_registered_device_id(void) {
+    // node_id is initialized once before tasks start and never changes.
+    return s_heartbeat_registered.load() ? s_node_id : nullptr;
 }
 
 extern "C" bool noise_ctrl_is_connected(void) {
