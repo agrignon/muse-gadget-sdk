@@ -156,7 +156,8 @@ static void rejected_deltas() {
         event("delta.text_append", "reply", "", "Our reply");
         event("delta.message_done", "reply");
         assert(s_turn.nmsgs == 1 && s_turn.msgs[0].done && s_turn.msgs[0].len == 9);
-        assert(typed ? console_events == 2 : captions == 1);
+        /* Triggr emits text, authoritative final (even empty), then done. */
+        assert(typed ? console_events == 3 : captions == 1);
         begin(typed);
         event("message.assistant", "other", "", "New turn");
         assert(s_turn.nmsgs == 1 && s_turn.msgs[0].done);
