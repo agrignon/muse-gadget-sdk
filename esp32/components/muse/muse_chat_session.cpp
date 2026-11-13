@@ -1862,7 +1862,8 @@ static void on_event(cJSON *line)
         bool accepted = muse_chat_route_accept(line, payload, CONFIG_TRIGGR_SIDE_CHAT_SESSION_ID, known);
         if (s_route_logs++ < 64) {
             cJSON *seq = cJSON_GetObjectItem(line, "seq");
-            bool stale = cJSON_IsNumber(seq) && seq->valuedouble > 0 && seq->valuedouble <= s_last_seq;
+            int64_t last = strcmp(event, "message.assistant") ? s_last_seq : s_last_row_seq;
+            bool stale = cJSON_IsNumber(seq) && seq->valuedouble > 0 && seq->valuedouble <= last;
             bool parent_other = parent && parent[0] && s_turn.acked &&
                                 !is_user_id(parent) && find_msg(parent) < 0;
             ESP_LOGI(TAG, "side-chat route: event=%s envelope=%s payload=%s id=%d parent=%d known=%d accepted=%d stale=%d parent_other=%d full=%d",
