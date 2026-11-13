@@ -68,7 +68,7 @@ int main() {
     def test_authoritative_final_text_includes_same_length_corrections(self):
         source = (ROOT / 'components/muse/muse_chat_session.cpp').read_text()
         start = source.index('static void message_done(int i, const char *final_text)')
-        end = source.index('static const char *msg_id(', start)
+        end = source.index('static void add_reply_text(', start)
         harness = r'''
 #include <cassert>
 #include <cstring>

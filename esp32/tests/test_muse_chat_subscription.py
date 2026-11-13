@@ -17,7 +17,7 @@ class SubscriptionTest(unittest.TestCase):
 #include <string>
 #include "muse_chat_route.h"
 #define ESP_LOGI(...) ((void)0)
-static long s_last_seq;
+static long s_last_seq, s_last_row_seq;
 struct { long sub_id; } s_conn;
 static const char *session_id;
 #define CONFIG_TRIGGR_SIDE_CHAT_SESSION_ID session_id
@@ -38,8 +38,8 @@ static long open_stream(int kind, const char *verb, const char *path, const char
         harness += r'''
 int main() {
     session_id="stable-side-1";
-    s_last_seq=42;
-    assert(open_subscription() && s_conn.sub_id==7 && s_last_seq==0 && calls==1);
+    s_last_seq=42; s_last_row_seq=17;
+    assert(open_subscription() && s_conn.sub_id==7 && s_last_seq==0 && s_last_row_seq==0 && calls==1);
 #if CONFIG_TRIGGR_SIDE_CHAT_PROBE
     cJSON *body=cJSON_Parse(sent.c_str());
     assert(cJSON_GetArraySize(body)==1);
