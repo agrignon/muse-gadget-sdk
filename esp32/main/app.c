@@ -4109,6 +4109,9 @@ static void __attribute__((noreturn)) run_ble_standalone(void) {
     }
     mg_face_start();   // the avatar face: reads its picture over this session
 #endif
+#if CONFIG_TRIGGR_TEXT_CHAT
+    triggr_init();
+#endif
     heap_snapshot("ble-only ready");
 
     stack_monitor_t stack = STACK_MONITOR_INIT;

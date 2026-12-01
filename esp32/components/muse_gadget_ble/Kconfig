@@ -77,7 +77,7 @@ menu "Muse Gadget BLE audio (musegadgets protocol)"
 
     config MUSE_GADGET_BLE_STANDALONE
         bool "BLE-only gadget: no Wi-Fi, no Muse session"
-        depends on MUSE_ENABLED || HOMEHUB_VOICE
+        depends on MUSE_ENABLED || HOMEHUB_VOICE || TRIGGR_TEXT_CHAT
         default n
         help
             Runs the board as a musegadgets BLE gadget and nothing else:

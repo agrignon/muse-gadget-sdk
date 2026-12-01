@@ -85,6 +85,9 @@ extern "C" {
 #include "muse_chat_priv.h"
 #include "muse_options.h"
 #include "sdkconfig.h"
+#if CONFIG_TRIGGR_SIDE_CHAT_PROBE
+#include "../../main/noise_control.h"
+#endif
 #if CONFIG_MUSE_REALTIME_VOICE
 #include "muse_voice_call_priv.h"
 #endif
@@ -799,6 +802,11 @@ static bool send_reset(int64_t id)
     if (!s_connected || id <= 0) {
         return true;
     }
+#if CONFIG_TRIGGR_BLE_RELAY
+    noise_ctrl_req_cancel(id);
+    close_stream(find_stream(id));
+    return true;
+#endif
     close_stream(find_stream(id));
     ResetView rv{ ResetCode::Cancelled, StringView("cancelled") };
     auto r = s_conn.session->StartOutboundReset(ServiceType::Daemon, id, rv, ByteSpan(s_conn.svc, SCRATCH),
@@ -874,11 +882,17 @@ static bool send_body(int64_t id, const uint8_t *data, size_t len, bool end_body
 }
 
 /* ---- Connect / disconnect ---- */
+#if CONFIG_TRIGGR_BLE_RELAY
+static void cancel_ble_subscription(void);
+#endif
 
 static void disconnect(const char *why)
 {
     muse_options_disconnected();
     s_option_sending = false;
+#if CONFIG_TRIGGR_BLE_RELAY
+    cancel_ble_subscription();
+#endif
     if (!kNoNet && s_conn.tls) {
         ESP_LOGI(TAG, "disconnect: %s", why);
         esp_tls_conn_destroy(s_conn.tls);
@@ -961,7 +975,6 @@ static bool resolve_vm(char *err, size_t err_cap)
 #if CONFIG_TRIGGR_SIDE_CHAT_PROBE
 #include "muse_chat_route.h"
 #include "muse_chat_probe_rx.h"
-#include "../../main/noise_control.h"
 static unsigned s_route_logs;
 static SemaphoreHandle_t s_probe_lock;
 static muse_chat_probe_rx s_probe_rx;
@@ -1012,6 +1025,62 @@ static bool send_probe(const char *json)
 }
 #endif
 
+#if CONFIG_TRIGGR_BLE_RELAY
+#include "mg_ble.h"
+#include "muse_chat_ble_rx.h"
+static muse_chat_ble_rx *s_ble_sub_rx;
+static SemaphoreHandle_t s_ble_sub_lock;
+static bool poll_ble_subscription(void);
+
+static void ble_subscription_response(void *ctx, int status, const uint8_t *data, size_t len, bool end)
+{
+    xSemaphoreTake(s_ble_sub_lock, portMAX_DELAY);
+    s_ble_sub_rx->feed(reinterpret_cast<uintptr_t>(ctx), status, data, len, end);
+    xSemaphoreGive(s_ble_sub_lock);
+}
+
+static void cancel_ble_subscription(void)
+{
+    if (s_ble_sub_lock) {
+        xSemaphoreTake(s_ble_sub_lock, portMAX_DELAY);
+        s_ble_sub_rx->reset(); // late callbacks cannot enter a new subscription
+        xSemaphoreGive(s_ble_sub_lock);
+    }
+    if (s_conn.sub_id) noise_ctrl_req_cancel(s_conn.sub_id);
+}
+
+static int64_t open_ble_subscription(const char *json)
+{
+    if (!s_ble_sub_rx || !s_ble_sub_lock) return 0;
+    stream_t *slot = nullptr;
+    for (auto &stream : s_streams) if (stream.kind == K_NONE) { slot = &stream; break; }
+    if (!slot) return 0;
+    xSemaphoreTake(s_ble_sub_lock, portMAX_DELAY);
+    uintptr_t gen = s_ble_sub_rx->reset();
+    xSemaphoreGive(s_ble_sub_lock);
+    const char *headers[] = {"Content-Type", "application/json", "accept", "application/x-ndjson",
+                            "x-app-id", "musegadget", nullptr};
+    int64_t id = noise_ctrl_req_open("POST", "/chat/subscribe", headers, false,
+                                     ble_subscription_response, reinterpret_cast<void *>(gen));
+    if (!id) return 0;
+    if (!noise_ctrl_req_send(id, json, strlen(json), true, 200)) {
+        xSemaphoreTake(s_ble_sub_lock, portMAX_DELAY);
+        s_ble_sub_rx->reset();
+        xSemaphoreGive(s_ble_sub_lock);
+        noise_ctrl_req_cancel(id);
+        return 0;
+    }
+    slot->id = id;
+    slot->kind = K_SUB;
+    slot->status = 0;
+    slot->msg = -1;
+    slot->len = 0;
+    slot->overflow = false;
+    shrink_line(slot);
+    return id;
+}
+#endif
+
 static bool open_subscription(void)
 {
     s_last_seq = s_last_row_seq = 0;
@@ -1029,8 +1098,12 @@ static bool open_subscription(void)
     cJSON_Delete(body);
     if (!json) return false;
     ESP_LOGI(TAG, "side-chat subscription: requesting configured session (experimental)");
+#if CONFIG_TRIGGR_BLE_RELAY
+    s_conn.sub_id = open_ble_subscription(json);
+#else
     s_conn.sub_id = open_stream(K_SUB, "POST", "/chat/subscribe", "application/json", "application/x-ndjson", json,
                                 true);
+#endif
     cJSON_free(json);
 #else
     s_conn.sub_id = open_stream(K_SUB, "POST", "/chat/subscribe", "application/json", "application/x-ndjson", "{}",
@@ -1161,11 +1234,38 @@ static bool connect_once(char *err, size_t err_cap, int *http_status)
     return true;
 }
 
+#if CONFIG_TRIGGR_BLE_RELAY
+static bool ensure_ble_connected(void)
+{
+    if (!mg_ble_connected() || !muse_hatch_configured()) return false;
+    noise_ctrl_user_action();
+    // The request wakes the phone's session and waits for registration. Do not
+    // post the action until the reply subscription is acknowledged.
+    if (!open_subscription()) return false;
+    s_connected = true;
+    int64_t deadline = now_us() + NOISE_CTRL_REQ_WAIT_OPEN_MS * 1000LL;
+    while (mg_ble_connected() && now_us() < deadline) {
+        if (!poll_ble_subscription()) break;
+        stream_t *sub = find_stream(s_conn.sub_id);
+        if (sub && sub->status == 200 && noise_ctrl_registered_device_id()) {
+            ESP_LOGI(TAG, "BLE reply subscription ready; registered phone relay (no Wi-Fi)");
+            return true;
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    disconnect("BLE subscription unavailable; event not sent");
+    return false;
+}
+#endif
+
 static bool ensure_connected(void)
 {
     if (s_connected) {
         return true;
     }
+#if CONFIG_TRIGGR_BLE_RELAY
+    return ensure_ble_connected();
+#endif
     if (kNoNet || !muse_hatch_configured() || !muse_wifi_connected()) {
         return false;
     }
@@ -2848,6 +2948,32 @@ static bool on_frame(const DecodedServiceFrame &f)
     return true;
 }
 
+#if CONFIG_TRIGGR_BLE_RELAY
+static bool poll_ble_subscription(void)
+{
+    // Only this chat task parses or modifies s_turn/s_streams. The Noise task
+    // merely copies bytes into the bounded mailbox under a short lock.
+    uint8_t data[1024];
+    for (int budget = 0; budget < 32; ++budget) {
+        int status;
+        bool end;
+        xSemaphoreTake(s_ble_sub_lock, portMAX_DELAY);
+        size_t len = s_ble_sub_rx->take(data, sizeof(data), &status, &end);
+        xSemaphoreGive(s_ble_sub_lock);
+        stream_t *sub = find_stream(s_conn.sub_id);
+        if (!sub || status < 0 || end) return false;
+        if (status) {
+            sub->status = status;
+            ESP_LOGI(TAG, "BLE side-chat subscription: HTTP %d (scope still checked per event)", status);
+        }
+        if (len) stream_data(sub, ConstByteSpan(data, len));
+        if (!s_connected) return false;
+        if (!len) break;
+    }
+    return mg_ble_connected();
+}
+#endif
+
 /* Handles whatever the server sent. Returns false if the connection failed. */
 static bool poll_socket(void)
 {
@@ -3072,6 +3198,18 @@ static void hatch_task(void *arg)
 #if CONFIG_TRIGGR_SIDE_CHAT_PROBE
         poll_probe();
 #endif
+#if CONFIG_TRIGGR_BLE_RELAY
+        // A press opens the session. No background subscription keeps the
+        // phone/VM awake after the turn, and no failed POST is replayed.
+        if (!s_connected) continue;
+        if (!poll_ble_subscription()) {
+            drop_connection("BLE reply subscription lost");
+            continue;
+        }
+        check_turn();
+        if (s_turn.phase == P_IDLE) disconnect("BLE turn finished");
+        continue;
+#endif
         if (!s_connected) {
             if (!muse_wifi_connected()) {
                 s_auto_next_us = 0;
@@ -3172,6 +3310,16 @@ extern "C" void muse_hatch_start(void)
         return;
     }
 #endif
+#if CONFIG_TRIGGR_BLE_RELAY
+    s_ble_sub_lock = xSemaphoreCreateMutex();
+    void *rx = psram_alloc(sizeof(muse_chat_ble_rx));
+    if (!s_ble_sub_lock || !rx) {
+        free(rx);
+        ESP_LOGE(TAG, "BLE subscription mailbox allocation failed");
+        return;
+    }
+    s_ble_sub_rx = new (rx) muse_chat_ble_rx{};
+#endif
     /* Keep the command/event queues out of internal DRAM, which Wi-Fi, BLE and
      * mbedTLS can exhaust: when the allocation failed here hatch_task never
      * started and every turn was silently dropped. Fall back to internal RAM
@@ -3238,7 +3386,11 @@ extern "C" void muse_hatch_chat_forget(void)
 
 extern "C" bool muse_hatch_ready(void)
 {
+#if CONFIG_TRIGGR_BLE_RELAY
+    return s_cmds && s_ble_sub_rx && s_ble_sub_lock && muse_hatch_configured() && mg_ble_connected();
+#else
     return s_cmds && muse_hatch_configured() && muse_wifi_connected();
+#endif
 }
 
 #if CONFIG_MUSE_RESEND_NOTES
@@ -3492,7 +3644,7 @@ static size_t mp3_selftest(int16_t **pcm_out)
         return 0;
     }
     mp3dec_init(dec);
-    resampler_t rs;
+    resampler_t rs{};
     int rate = 0, frames = 0;
     size_t off = 0, n = 0;
     int64_t t0 = now_us();

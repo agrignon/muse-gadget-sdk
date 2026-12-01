@@ -23,6 +23,19 @@ menu "ESP32 Device SDK"
             or audio hardware. Single-press pairing and long-hold reset remain.
 
 
+    config TRIGGR_BLE_RELAY
+        bool "Triggr through the Muse phone app (BLE only, experimental)"
+        depends on TRIGGR_TEXT_CHAT && BT_NIMBLE_ENABLED
+        select MUSE_GADGET_BLE_AUDIO
+        select MUSE_GADGET_BLE_STANDALONE
+        select MUSE_GADGET_BLE_SESSION
+        select TRIGGR_SIDE_CHAT_PROBE
+        default n
+        help
+            Carry both the event and dedicated-chat reply subscription on the
+            phone-relayed device session. No Wi-Fi or automatic resend. Requires
+            new Muse Gadget pairing and a compatible Muse phone app.
+
     config TRIGGR_SIDE_CHAT_PROBE
         bool "Triggr dedicated-chat routing (receipt-only by default)"
         select HOMEHUB_DAEMON_REQUESTS

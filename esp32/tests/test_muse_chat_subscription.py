@@ -25,7 +25,7 @@ static int calls;
 static bool fail_open;
 static std::string sent;
 enum {K_SUB};
-static long open_stream(int kind, const char *verb, const char *path, const char *content,
+[[maybe_unused]] static long open_stream(int kind, const char *verb, const char *path, const char *content,
                         const char *accept, const char *body, bool end) {
     ++calls;
     assert(kind==K_SUB && !strcmp(verb,"POST") && !strcmp(path,"/chat/subscribe"));
@@ -33,6 +33,12 @@ static long open_stream(int kind, const char *verb, const char *path, const char
     sent=body;
     return fail_open ? 0 : 7;
 }
+#if CONFIG_TRIGGR_BLE_RELAY
+static long open_ble_subscription(const char *body) {
+    ++calls; sent=body;
+    return fail_open ? 0 : 7;
+}
+#endif
 '''
         harness += 'static bool open_subscription(void)' + function
         harness += r'''
@@ -63,9 +69,9 @@ int main() {
             (p / 'test.cpp').write_text(harness)
             subprocess.run([os.environ.get('CC', 'cc'), '-I'+str(cjson), '-c',
                             str(cjson / 'cJSON.c'), '-o', str(p / 'cjson.o')], check=True)
-            for enabled in (0, 1):
+            for enabled, ble in ((0, 0), (1, 0), (1, 1)):
                 subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++17', '-Wall', '-Wextra', '-Werror',
-                                '-DCONFIG_TRIGGR_SIDE_CHAT_PROBE='+str(enabled), '-I'+str(cjson),
+                                '-DCONFIG_TRIGGR_SIDE_CHAT_PROBE='+str(enabled), '-DCONFIG_TRIGGR_BLE_RELAY='+str(ble), '-I'+str(cjson),
                                 '-I'+str(ROOT / 'components/muse'), str(p / 'test.cpp'),
                                 str(p / 'cjson.o'), '-o', str(p / 'test')], check=True)
                 subprocess.run([str(p / 'test')], check=True)
