@@ -20,10 +20,23 @@ class TypedAckTest(unittest.TestCase):
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <cstdint>
 #include "cJSON.h"
 struct stream_t {char line[512]; size_t len;};
 static struct {char user_ids[2][96]; bool text, acked;} s_turn;
 static int receipts, events, marks;
+static bool s_option_sending;
+static struct option_t {int generation;} option_send, option_save;
+static option_t *s_option_send = &option_send, *s_option_save = &option_save;
+static int64_t s_option_state_us;
+#define MUSE_OPTIONS_UNCERTAIN 1
+#define MUSE_OPTIONS_SELECTED 2
+#define K_OPTION_STATE 3
+static void muse_options_result(int, int, bool, const char *) {assert(false);}
+static uint32_t esp_random() {return 1;}
+static cJSON *muse_options_state_body(option_t *, const char *) {assert(false); return nullptr;}
+static bool open_stream(int, const char *, const char *, const char *, const char *, const char *, bool) {assert(false); return false;}
+static int64_t now_us() {return 0;}
 #define M_ACK 1
 #define MUSE_HATCH_EV_SENT 1
 #define ESP_LOGI(...) ((void)0)
@@ -73,7 +86,7 @@ int main() {
 #include <cassert>
 #include <cstring>
 #include <cstddef>
-struct msg_t {bool done; size_t len; int tts; char id[16];};
+struct msg_t {bool done, inside_marker; size_t len, console_bytes, marker_prefix; int tts; char id[16];};
 static struct {msg_t msgs[1]; bool text;} s_turn;
 static int finals, dones;
 static char final_seen[128];
@@ -83,13 +96,15 @@ static char final_seen[128];
 #define ESP_LOGI(...) ((void)0)
 static void mark(int) {}
 static void append_text(msg_t &, const char *) {}
+static const char widget_open[] = "<widget>";
+static void append_visible(msg_t &, const char *, size_t) {}
 static void muse_hatch_console(const char *type, const char *text, const char *, ...) {
     if (!strcmp(type,"final")) { finals++; strcpy(final_seen,text); }
     if (!strcmp(type,"message_done")) dones++;
 }
 ''' + source[start:end] + r'''
 int main() {
-    s_turn.text=true; s_turn.msgs[0].len=strlen("TRIGGR_ACK old");
+    s_turn.text=true; s_turn.msgs[0].console_bytes=strlen("TRIGGR_ACK old");
     message_done(0,"TRIGGR_ACK new");
     assert(finals==1 && dones==1 && !strcmp(final_seen,"TRIGGR_ACK new"));
     message_done(0,"duplicate");assert(finals==1 && dones==1);

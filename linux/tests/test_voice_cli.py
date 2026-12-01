@@ -26,6 +26,8 @@ from test_voice_call import TONE, cavd, line
 
 def test_cli_uses_host_pairing_exact_vm_and_noise_upgrade_app_id(tmp_path, monkeypatch, capsys, caplog):
     monkeypatch.setenv(config.STATE_DIR_ENV, str(tmp_path / "state"))
+    # A development pairing's own hosts (test_server_hosts.py has the default).
+    monkeypatch.setenv(config.CUSTOM_SERVER_HOSTS_ENV, "1")
     ident = identity.load_or_create()
     pairing = {"access_token": "synthetic-device-token", "noise_host": "noise.example",
                "api_url_v2": "https://api.example"}
@@ -51,7 +53,7 @@ def test_cli_uses_host_pairing_exact_vm_and_noise_upgrade_app_id(tmp_path, monke
             assert self._register_device is False
             start = json.loads((await vm.next_frame()).value.data)
             assert json.loads((await vm.next_frame()).value.data)["type"] == "hatch.voice.capability.offer"
-            assert start["device_id"] == ident.node_id
+            assert start["device_id"] == ident.for_pairing(pairing).node_id
             await response(vm, media.stream_id, line({"type": "hatch.voice.session",
                            "call_id": start["call_id"], "session_id": "synthetic-session"}))
             assert json.loads((await vm.next_frame()).value.data)["type"] == "input_audio_buffer.append"
