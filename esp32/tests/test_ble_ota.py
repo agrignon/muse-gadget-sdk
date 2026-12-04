@@ -23,6 +23,7 @@ from pathlib import Path
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -71,8 +72,10 @@ class BleOtaTest(unittest.TestCase):
                 str(ROOT / "tests/ble_ota_harness.c"), "-o", str(binary),
             ], capture_output=True, text=True)
             self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
+            # macOS ASan has no LeakSanitizer; retain address/undefined checks.
+            leaks = 0 if sys.platform == "darwin" else 1
             ran = subprocess.run([str(binary)], capture_output=True, text=True,
-                                 env={**os.environ, "ASAN_OPTIONS": "detect_leaks=1:abort_on_error=1",
+                                 env={**os.environ, "ASAN_OPTIONS": f"detect_leaks={leaks}:abort_on_error=1",
                                       "UBSAN_OPTIONS": "halt_on_error=1"})
             self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
 
