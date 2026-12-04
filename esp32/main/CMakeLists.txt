@@ -29,6 +29,8 @@ set(GADGET_SRCS
     "identity.c"
     "token_fp.c"
     "config_store.c"
+    "device_key.c"
+    "owner_data.c"
     "vm_api.c"
     "diagnostic_log.c"
     "link_events.c"
@@ -71,9 +73,11 @@ set(GADGET_REQUIRES
     esp_http_client
     esp_https_ota
     app_update
+    bootloader_support   # otadata entries (commit_pending_image)
     esp_app_format
     esp-tls
     noise_core
+    noise_device_key_auth
     product_info
     bt
     esp_psram
@@ -106,6 +110,9 @@ set(GADGET_REQUIRES
 
 if(CONFIG_MUSE_AVATAR_SYNC)
     list(APPEND GADGET_SRCS "avatar_sync.c")
+    if(CONFIG_MUSE_PIXEL_AVATAR)
+        list(APPEND GADGET_SRCS "pixel_avatar.c")
+    endif()
 endif()
 
 # A product component can add control commands, not replace the shared OTA
@@ -152,8 +159,13 @@ if(CONFIG_MUSE_ENABLED)
     list(APPEND GADGET_SRCS "muse_glue.c")
 endif()
 
+# Just before ota.c: libmain's objects link in this order (main.c pulls this
+# one in), so ota.c's retained OTA boot request links after the crash record and
+# does not move it. An image that an OTA or rollback moves to reads the record
+# at the address the last one wrote it.
 if(CONFIG_HOMEHUB_ERROR_REPORT)
-    list(APPEND GADGET_SRCS "error_report.c")
+    list(FIND GADGET_SRCS "ota.c" ota_index)
+    list(INSERT GADGET_SRCS ${ota_index} "error_report.c")
 endif()
 
 if(CONFIG_MUSE_GADGET_BLE_AUDIO)
