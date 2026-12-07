@@ -23,6 +23,12 @@
 #include <stdlib.h>
 #include <stdint.h>
 
+#ifdef __APPLE__
+/* Darwin already defines the byte-order names in its system headers. */
+#include <arpa/inet.h>
+#define LWIP_DONT_PROVIDE_BYTEORDER_FUNCTIONS
+#endif
+
 #define LWIP_PLATFORM_DIAG(x)                                                                      \
     do {                                                                                           \
         printf x;                                                                                  \

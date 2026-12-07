@@ -54,7 +54,7 @@ class LinkOtaTest(unittest.TestCase):
         binary = include / "ota-test"
         compiled = subprocess.run(
             [*compiler, "-std=c11", "-D_GNU_SOURCE", "-Wall", "-Wextra", "-Werror",
-             "-DLINK_FAKE_CUSTOM_TASKS=1",
+             "-DLINK_FAKE_CUSTOM_TASKS=1", "-DLINK_FAKE_CUSTOM_CURRENT_TASK=1",
              "-I", str(include), "-I", str(ROOT / "tests/link_fakes"),
              "-I", str(ROOT / "main"), "-I", str(ROOT / "components/muse_image_id/include"),
              *map(str, sources), "-o", str(binary)],

@@ -21,10 +21,15 @@
 typedef void *TaskHandle_t;
 typedef void (*TaskFunction_t)(void *);
 
+#ifdef LINK_FAKE_CUSTOM_CURRENT_TASK
+TaskHandle_t xTaskGetCurrentTaskHandle(void);
+#else
 // The calling task: the fakes run one.
 static inline TaskHandle_t xTaskGetCurrentTaskHandle(void) {
     return (TaskHandle_t)1;
 }
+
+#endif
 
 #ifdef LINK_FAKE_CUSTOM_TASKS
 BaseType_t xTaskCreate(TaskFunction_t task, const char *name,
@@ -32,7 +37,6 @@ BaseType_t xTaskCreate(TaskFunction_t task, const char *name,
                        unsigned priority, TaskHandle_t *out_handle);
 void vTaskDelete(TaskHandle_t task);
 void vTaskDelay(int ticks);
-TaskHandle_t xTaskGetCurrentTaskHandle(void);
 void xTaskNotifyGive(TaskHandle_t task);
 unsigned ulTaskNotifyTake(BaseType_t clear_on_exit, TickType_t ticks);
 #else
